@@ -50,6 +50,11 @@ class SuperStrengthSignalTests(unittest.TestCase):
             patch("scanner.compute_indicators", return_value=indicators),
             patch("scanner.last_cross_ago", side_effect=bullish_cross),
             patch("scanner.last_zero_turn_ago", return_value=None),
+            patch("scanner.enrich_signal_metadata", return_value={
+                "market_cap_available": 0,
+                "sector_available": 0,
+                "metadata_errors": 0,
+            }),
         ):
             return scanner.scan_universe(
                 history,

@@ -15,7 +15,7 @@
     button,input{font:inherit}button{color:var(--text);background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:8px 11px;font-size:12px;font-weight:650}
     button:active{opacity:.72}.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:12px}
     .stat,.card,.chart{background:var(--card);border:1px solid var(--border);border-radius:10px}.stat{text-align:center;padding:8px 3px}.stat b{display:block;font-size:15px}.stat span{font-size:10px;color:var(--muted)}
-    .controls{display:grid;gap:8px;margin-bottom:12px}input{width:100%;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:9px;padding:10px 11px;font-size:13px;outline:none}
+    .controls{display:grid;gap:8px;margin-bottom:12px}input,select{width:100%;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:9px;padding:10px 11px;font-size:13px;outline:none}
     .chips{display:flex;gap:6px;overflow:auto;padding-bottom:2px}.chip{white-space:nowrap;border-radius:99px;padding:7px 10px;color:var(--muted);background:var(--card);border:1px solid var(--border);font-size:11px;font-weight:650}.chip.active{color:#fff;background:var(--blue);border-color:var(--blue)}
     .list{display:grid;gap:8px}.card{padding:11px 12px;cursor:pointer}.sym{font-size:15px;font-weight:750}.exchange{font-size:10px;color:var(--muted);background:var(--card2);border-radius:4px;padding:2px 6px;margin-left:5px}
     .badge{font-size:10px;font-weight:750;border-radius:6px;padding:4px 7px;white-space:nowrap}.buy{color:var(--green);background:#16c7842e}.setup{color:#60a5fa;background:#3b82f62e}.superbuy{color:#a3e635;background:#84cc162e}.sell{color:var(--red);background:#ea39432e}.sellsetup{color:var(--amber);background:#f5b7002e}
@@ -40,6 +40,12 @@
   </section>
   <section class="controls">
     <input id="search" type="search" placeholder="Search symbol or ISIN…" autocomplete="off">
+    <select id="sortBy" aria-label="Sort signals">
+      <option value="signal">Sort: Signal strength</option>
+      <option value="market-cap-asc">Market cap: Low to high</option>
+      <option value="market-cap-desc">Market cap: High to low</option>
+      <option value="sector">Sector: A to Z</option>
+    </select>
     <div class="chips" id="signalFilters">
       <button class="chip active" data-signal="ALL">All Calls</button><button class="chip" data-signal="STRONG BUY">Strong Buy</button><button class="chip" data-signal="SUPER STRENGTH BUY SETUP">Super Strength Buy</button><button class="chip" data-signal="BUY SETUP">Buy Setup</button><button class="chip" data-signal="STRONG SELL">Strong Sell</button><button class="chip" data-signal="SELL SETUP">Sell Setup</button>
     </div>
@@ -76,7 +82,7 @@
       stats: { total_scanned: 0, nse_count: 0, bse_only_count: 0, strong_buy: 0, buy_setup: 0, super_strength_buy_setup: 0, strong_sell: 0, sell_setup: 0 },
       signals: []
     };
-    const state = { data: null, signal: "ALL", exchange: "ALL", turnover: 0 };
+    const state = { data: null, signal: "ALL", exchange: "ALL", turnover: 0, sortBy: "signal" };
     const $ = id => document.getElementById(id);
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
     const feedUrl = () => localStorage.getItem(FEED_KEY) || (DEFAULT_FEED.startsWith("http") ? DEFAULT_FEED : "./signals.json");
@@ -91,6 +97,9 @@
       $("strongSell").textContent = stats.strong_sell ?? 0;
       const updatedAt = d.generated_at ? `Updated ${d.generated_at}` : null;
       const universeStatus = stats.universe_complete === false ? "Listing list partial" : null;
+      const metadataStatus = stats.market_cap_available != null
+        ? `MCap ${stats.market_cap_available}/${(d.signals || []).length} • Sector ${stats.sector_available}/${(d.signals || []).length}${stats.metadata_errors ? ` • Metadata errors ${stats.metadata_errors}` : ""}`
+        : null;
       $("status").textContent = [
         `Trade date: ${d.trade_date || "–"}`,
         updatedAt,
@@ -98,6 +107,7 @@
         `NSE: ${stats.nse_count || 0}`,
         `BSE-only: ${stats.bse_only_count || 0}`,
         `With history: ${stats.history_count ?? stats.total_scanned ?? 0}`,
+        metadataStatus,
         universeStatus
       ].filter(Boolean).join(" • ");
       const query = $("search").value.trim().toLowerCase();
@@ -111,15 +121,40 @@
         $("signals").innerHTML = `<div class="empty"><b>${(d.signals || []).length ? "No stocks match these filters." : "No scan has been published yet."}</b><br>${(d.signals || []).length ? "Try another filter or search." : "Connect a scanner feed or import signals.json in Settings."}</div>`;
         return;
       }
-      $("signals").innerHTML = matches.map((s, i) => {
+      const ordered = [...matches];
+      if (state.sortBy === "market-cap-asc" || state.sortBy === "market-cap-desc") {
+        const direction = state.sortBy === "market-cap-asc" ? 1 : -1;
+        ordered.sort((a, b) => {
+          const aCap = Number(a.market_cap_cr), bCap = Number(b.market_cap_cr);
+          const aMissing = !Number.isFinite(aCap) || aCap <= 0;
+          const bMissing = !Number.isFinite(bCap) || bCap <= 0;
+          if (aMissing !== bMissing) return aMissing ? 1 : -1;
+          if (aMissing) return String(a.sym || "").localeCompare(String(b.sym || ""));
+          return direction * (aCap - bCap) || String(a.sym || "").localeCompare(String(b.sym || ""));
+        });
+      } else if (state.sortBy === "sector") {
+        ordered.sort((a, b) =>
+          String(a.sector || "Unknown").localeCompare(String(b.sector || "Unknown")) ||
+          String(a.sym || "").localeCompare(String(b.sym || ""))
+        );
+      }
+      let previousSector = null;
+      $("signals").innerHTML = ordered.map((s, i) => {
+        const sector = String(s.sector || "Sector unavailable");
+        const heading = state.sortBy === "sector" && sector !== previousSector
+          ? `<div class="sub" style="padding:5px 2px 0;font-size:12px;color:var(--text)">${escapeHtml(sector)}</div>`
+          : "";
+        previousSector = sector;
         const badge = s.signal === "STRONG BUY" ? "buy" : s.signal === "SUPER STRENGTH BUY SETUP" ? "superbuy" : s.signal === "BUY SETUP" ? "setup" : s.signal === "STRONG SELL" ? "sell" : "sellsetup";
         const change = Number(s.chg_pct || 0);
         const hit = (label, value) => `<span class="pill">${label}: ${value == null ? "–" : `${escapeHtml(value)}b ago`}</span>`;
-        return `<article class="card" data-index="${i}"><div class="row"><div><span class="sym">${escapeHtml(s.sym)}</span><span class="exchange">${escapeHtml(s.ex)}</span></div><span class="badge ${badge}">${escapeHtml(s.signal)} (${escapeHtml(s.score)}/3)</span></div>
+        const marketCapPill = s.market_cap_cr == null ? "" : `<span class="pill">MCap ₹${Number(s.market_cap_cr).toLocaleString("en-IN")} Cr</span>`;
+        const sectorPill = s.sector ? `<span class="pill">${escapeHtml(s.sector)}</span>` : "";
+        return `${heading}<article class="card" data-index="${i}"><div class="row"><div><span class="sym">${escapeHtml(s.sym)}</span><span class="exchange">${escapeHtml(s.ex)}</span></div><span class="badge ${badge}">${escapeHtml(s.signal)} (${escapeHtml(s.score)}/3)</span></div>
           <div class="row" style="margin-top:7px;font-size:13px"><span>₹${Number(s.close || 0).toFixed(2)} <span class="${change >= 0 ? "pos" : "neg"}">(${change >= 0 ? "+" : ""}${change}%)</span></span><span class="sub">TO ₹${Number(s.turnover_cr || 0)} Cr • ${Number(s.brick_dir) > 0 ? "▲ UP" : "▼ DN"}</span></div>
-          <div class="meta">${hit("WT", s.wt_hit)}${hit("SMI", s.smi_hit)}${hit("SQZ", s.sqz_hit)}${s.signal === "SUPER STRENGTH BUY SETUP" ? `<span class="pill" style="color:#a3e635">Above LMA 0.75 · ₹${Number(s.lma075 || 0).toFixed(2)}</span>` : ""}${s.sqz_on ? '<span class="pill" style="color:var(--amber)">SQZ ON</span>' : ""}</div></article>`;
+          <div class="meta">${sectorPill}${marketCapPill}${hit("WT", s.wt_hit)}${hit("SMI", s.smi_hit)}${hit("SQZ", s.sqz_hit)}${s.signal === "SUPER STRENGTH BUY SETUP" ? `<span class="pill" style="color:#a3e635">Above LMA 0.75 · ₹${Number(s.lma075 || 0).toFixed(2)}</span>` : ""}${s.sqz_on ? '<span class="pill" style="color:var(--amber)">SQZ ON</span>' : ""}</div></article>`;
       }).join("");
-      $("signals").querySelectorAll(".card").forEach((card, i) => card.addEventListener("click", () => showChart(matches[i])));
+      $("signals").querySelectorAll(".card").forEach((card, i) => card.addEventListener("click", () => showChart(ordered[i])));
     }
 
     function validPayload(payload) {
@@ -204,7 +239,7 @@
     document.querySelectorAll("#signalFilters [data-signal]").forEach(el=>el.addEventListener("click",()=>{setActive("#signalFilters","[data-signal]",el);state.signal=el.dataset.signal;render();}));
     document.querySelectorAll("#otherFilters [data-exchange]").forEach(el=>el.addEventListener("click",()=>{document.querySelectorAll("#otherFilters [data-exchange]").forEach(x=>x.classList.toggle("active",x===el));state.exchange=el.dataset.exchange;render();}));
     document.querySelectorAll("#otherFilters [data-turnover]").forEach(el=>el.addEventListener("click",()=>{document.querySelectorAll("#otherFilters [data-turnover]").forEach(x=>x.classList.toggle("active",x===el));state.turnover=Number(el.dataset.turnover);render();}));
-    $("search").addEventListener("input",render);$("refresh").addEventListener("click",loadData);
+    $("search").addEventListener("input",render);$("sortBy").addEventListener("change",event=>{state.sortBy=event.target.value;render();});$("refresh").addEventListener("click",loadData);
     $("settings").addEventListener("click",()=>{$("feedUrl").value=localStorage.getItem(FEED_KEY)||"";$("settingsModal").classList.add("open");});
     document.querySelectorAll("[data-close]").forEach(el=>el.addEventListener("click",()=>$(el.dataset.close).classList.remove("open")));
     $("saveFeed").addEventListener("click",()=>{const value=$("feedUrl").value.trim();if(value){try{const url=new URL(value);if(url.protocol!=="https:"&&url.protocol!=="http:")throw new Error();localStorage.setItem(FEED_KEY,url.href);}catch{$("status").textContent="Enter a valid HTTP or HTTPS feed URL.";return;}}else localStorage.removeItem(FEED_KEY);$("settingsModal").classList.remove("open");loadData();});

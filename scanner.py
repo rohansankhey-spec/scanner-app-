@@ -1,9 +1,12 @@
 import argparse
+import html
 import io
 import json
 import math
 import os
+import re
 import time
+from urllib.parse import quote
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -42,6 +45,8 @@ BSE_UDIFF_URL = (
     "https://www.bseindia.com/download/BhavCopy/Equity/"
     "BhavCopy_BSE_CM_0_0_0_{ymd}_F_0000.CSV"
 )
+NSE_QUOTE_URL = "https://www.nseindia.com/api/quote-equity"
+SCREENER_COMPANY_URL = "https://www.screener.in/company/{}/"
 
 
 def parse_udiff_df(raw_bytes: bytes, is_zip: bool, exchange: str, req_date: date):
@@ -187,6 +192,15 @@ def fetch_bse_equity_universe() -> pd.DataFrame:
     if not needed.issubset(df.columns):
         raise ValueError("BSE active equity list is missing expected columns.")
     symbol = df.get("scrip_id", df["SCRIP_CD"]).fillna("").astype(str).str.strip()
+    columns = {
+        re.sub(r"[^a-z0-9]", "", str(name).lower()): name
+        for name in df.columns
+    }
+
+    def optional_column(names):
+        source = next((columns[name] for name in names if name in columns), None)
+        return df[source] if source else pd.Series("", index=df.index)
+
     universe = pd.DataFrame({
         "id": (
             df["SCRIP_CD"].fillna("").astype(str)
@@ -194,6 +208,9 @@ def fetch_bse_equity_universe() -> pd.DataFrame:
         ),
         "sym": symbol,
         "isin": df["ISIN_NUMBER"].fillna("").astype(str).str.strip().str.upper(),
+        "sector": optional_column(("industry", "sector")).fillna("").astype(str).str.strip(),
+        "issuedSize": optional_column(("issuedsize", "sharesoutstanding")),
+        "marketCap": optional_column(("marketcaprupees", "marketcapitalizationrupees")),
     })
     universe = universe[
         (universe["id"] != "") &
@@ -201,6 +218,167 @@ def fetch_bse_equity_universe() -> pd.DataFrame:
     ]
     universe["sym"] = universe["sym"].where(universe["sym"] != "", universe["id"])
     return universe.drop_duplicates(subset=["id"], keep="last")
+
+
+def parse_screener_metadata(page: str) -> dict:
+    text = html.unescape(re.sub(r"<[^>]+>", " ", page))
+    text = re.sub(r"\s+", " ", text)
+    cap = re.search(
+        r"Market\s*Cap\s*₹?\s*([\d,]+(?:\.\d+)?)\s*Cr\.?",
+        text,
+        re.IGNORECASE,
+    )
+    sector = None
+    for match in re.finditer(
+        r'<a\b[^>]*href=["\'][^"\']*/screens/(?:industry|sector)/[^"\']*["\'][^>]*>(.*?)</a>',
+        page,
+        re.IGNORECASE | re.DOTALL,
+    ):
+        candidate = re.sub(r"<[^>]+>", " ", match.group(1))
+        candidate = re.sub(r"\s+", " ", html.unescape(candidate)).strip()
+        if candidate:
+            sector = candidate
+            break
+    return {
+        "market_cap_cr": float(cap.group(1).replace(",", "")) if cap else None,
+        "sector": sector,
+    }
+
+
+def enrich_signal_metadata(signals: list[dict], bse_universe: pd.DataFrame | None) -> dict:
+    """Use exchange metadata first, then Screener.in for missing fields."""
+    bse_by_id = {}
+    if bse_universe is not None and not bse_universe.empty:
+        bse_by_id = {
+            str(row["id"]): row
+            for _, row in bse_universe.iterrows()
+        }
+
+    nse_signals = [signal for signal in signals if signal["ex"] == "NSE"]
+    metadata_errors = 0
+    nse_session = requests.Session()
+    nse_session.headers.update({
+        **HEADERS,
+        "Accept": "application/json,text/plain,*/*",
+        "Referer": "https://www.nseindia.com/",
+    })
+    nse_ready = not nse_signals
+    if nse_signals:
+        try:
+            nse_session.get("https://www.nseindia.com/", timeout=15).raise_for_status()
+            nse_ready = True
+        except requests.RequestException as error:
+            metadata_errors += len(nse_signals)
+            print(f"[metadata] NSE session unavailable: {error}")
+
+    def number(value):
+        try:
+            result = float(str(value).replace(",", "").strip())
+        except (TypeError, ValueError):
+            return None
+        return result if math.isfinite(result) and result > 0 else None
+
+    failed_streak = 0
+    if nse_ready:
+        for index, signal in enumerate(nse_signals):
+            try:
+                response = nse_session.get(
+                    NSE_QUOTE_URL,
+                    params={"symbol": signal["sym"]},
+                    timeout=10,
+                )
+                response.raise_for_status()
+                payload = response.json()
+                security = payload.get("securityInfo") or {}
+                industry = payload.get("industryInfo") or {}
+                meta = payload.get("metadata") or {}
+                signal["sector"] = (
+                    industry.get("sector")
+                    or industry.get("industry")
+                    or meta.get("industry")
+                    or None
+                )
+                shares = number(security.get("issuedSize"))
+                signal["market_cap_cr"] = (
+                    round(signal["close"] * shares / 10_000_000, 2)
+                    if shares is not None else None
+                )
+                failed_streak = 0
+            except (requests.RequestException, ValueError, TypeError) as error:
+                metadata_errors += 1
+                failed_streak += 1
+                print(f"[metadata] NSE quote unavailable for {signal['sym']}: {error}")
+                signal["sector"] = None
+                signal["market_cap_cr"] = None
+                if failed_streak >= 5:
+                    remaining = len(nse_signals) - index - 1
+                    metadata_errors += remaining
+                    print("[metadata] Stopping NSE lookups after consecutive failures.")
+                    break
+            time.sleep(0.25)
+
+    for signal in signals:
+        signal.setdefault("sector", None)
+        signal.setdefault("market_cap_cr", None)
+        if signal["ex"] == "BSE":
+            listing = bse_by_id.get(str(signal["id"]))
+            if listing is not None:
+                signal["sector"] = str(listing.get("sector", "")).strip() or None
+                shares = number(listing.get("issuedSize"))
+                market_cap = number(listing.get("marketCap"))
+                if shares is not None:
+                    signal["market_cap_cr"] = round(
+                        signal["close"] * shares / 10_000_000, 2
+                    )
+                elif market_cap is not None:
+                    signal["market_cap_cr"] = round(market_cap, 2)
+
+    missing = [
+        signal for signal in signals
+        if signal["market_cap_cr"] is None or not signal["sector"]
+    ]
+    screener_session = requests.Session()
+    screener_session.headers.update({
+        **HEADERS,
+        "Accept": "text/html,application/xhtml+xml",
+        "Referer": "https://www.screener.in/",
+    })
+    screener_failures = 0
+    for signal in missing:
+        keys = [signal["sym"]]
+        if signal["ex"] == "BSE" and str(signal["id"]) != signal["sym"]:
+            keys.append(str(signal["id"]))
+        for key in keys:
+            try:
+                response = screener_session.get(
+                    SCREENER_COMPANY_URL.format(quote(key, safe="")),
+                    timeout=10,
+                )
+                response.raise_for_status()
+                parsed = parse_screener_metadata(response.text)
+                if signal["market_cap_cr"] is None:
+                    signal["market_cap_cr"] = parsed["market_cap_cr"]
+                if not signal["sector"]:
+                    signal["sector"] = parsed["sector"]
+                screener_failures = 0
+                if signal["market_cap_cr"] is not None and signal["sector"]:
+                    break
+            except (requests.RequestException, ValueError) as error:
+                metadata_errors += 1
+                screener_failures += 1
+                print(f"[metadata] Screener.in lookup unavailable for {key}: {error}")
+                if screener_failures >= 5:
+                    print("[metadata] Stopping Screener.in lookups after consecutive failures.")
+                    break
+            time.sleep(0.2)
+        if screener_failures >= 5:
+            break
+
+    return {
+        "market_cap_available": sum(signal["market_cap_cr"] is not None for signal in signals),
+        "sector_available": sum(bool(signal["sector"]) for signal in signals),
+        "metadata_errors": metadata_errors,
+    }
 
 
 def bootstrap_with_yfinance(existing_df: pd.DataFrame, max_tickers: int = 10000) -> pd.DataFrame:
@@ -635,6 +813,7 @@ def scan_universe(
             "last_date": str(grp["date"].iloc[-1]), "chart": chart,
         })
 
+    stats.update(enrich_signal_metadata(signals, bse_universe))
     rank = {
         "STRONG BUY": 0, "SUPER STRENGTH BUY SETUP": 1, "BUY SETUP": 2,
         "STRONG SELL": 3, "SELL SETUP": 4,

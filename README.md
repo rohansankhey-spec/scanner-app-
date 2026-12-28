@@ -12,6 +12,8 @@ The scanner evaluates equities represented in recent NSE/BSE bhavcopy history. I
 
 When a stock qualifies as a two-of-three **BUY SETUP** and its latest daily close is above the four-stage Laguerre moving average (gamma 0.75), it is labeled **SUPER STRENGTH BUY SETUP**. This is a separate buy-setup category and is calculated from daily closes.
 
+Signal cards can be sorted by market capitalization (low-to-high or high-to-low) or grouped alphabetically by sector. The daily feed enriches NSE calls from official quote/listing data, BSE-only calls from the official BSE listing when available, and fills missing metadata from Screener.in. Missing market caps sort last; metadata coverage is shown with the scan status.
+
 ## Build the Android APK
 
 For the standard Capacitor build, install Node.js 20+, Java 21, and Android SDK platform 37/build tools. Then run:
