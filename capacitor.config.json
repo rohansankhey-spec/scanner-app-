@@ -1,0 +1,8 @@
+{
+  "appId": "com.renkopulse.scanner",
+  "appName": "RenkoPulse",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

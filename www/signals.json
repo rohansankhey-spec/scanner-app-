@@ -1,0 +1,19 @@
+{
+  "generated_at": null,
+  "trade_date": null,
+  "source": "No scan has been published yet",
+  "params": {
+    "brick_pct": 2.0,
+    "lookback": 3
+  },
+  "stats": {
+    "total_scanned": 0,
+    "nse_count": 0,
+    "bse_only_count": 0,
+    "strong_buy": 0,
+    "buy_setup": 0,
+    "strong_sell": 0,
+    "sell_setup": 0
+  },
+  "signals": []
+}

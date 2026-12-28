@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f17">
+  <link rel="icon" href="data:,">
+  <title>RenkoPulse</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b0f17;--card:#131a26;--card2:#1a2333;--border:#253147;--text:#e6edf7;--muted:#8fa1bc;--green:#16c784;--red:#ea3943;--amber:#f5b700;--blue:#3b82f6}
+    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+    body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:calc(12px + env(safe-area-inset-top)) 12px calc(24px + env(safe-area-inset-bottom))}
+    header,.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+    header{margin-bottom:12px}h1{margin:0;font-size:19px}.sub{font-size:11px;color:var(--muted);margin-top:3px}
+    button,input{font:inherit}button{color:var(--text);background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:8px 11px;font-size:12px;font-weight:650}
+    button:active{opacity:.72}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}
+    .stat,.card,.chart{background:var(--card);border:1px solid var(--border);border-radius:10px}.stat{text-align:center;padding:8px 3px}.stat b{display:block;font-size:15px}.stat span{font-size:10px;color:var(--muted)}
+    .controls{display:grid;gap:8px;margin-bottom:12px}input{width:100%;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:9px;padding:10px 11px;font-size:13px;outline:none}
+    .chips{display:flex;gap:6px;overflow:auto;padding-bottom:2px}.chip{white-space:nowrap;border-radius:99px;padding:7px 10px;color:var(--muted);background:var(--card);border:1px solid var(--border);font-size:11px;font-weight:650}.chip.active{color:#fff;background:var(--blue);border-color:var(--blue)}
+    .list{display:grid;gap:8px}.card{padding:11px 12px;cursor:pointer}.sym{font-size:15px;font-weight:750}.exchange{font-size:10px;color:var(--muted);background:var(--card2);border-radius:4px;padding:2px 6px;margin-left:5px}
+    .badge{font-size:10px;font-weight:750;border-radius:6px;padding:4px 7px;white-space:nowrap}.buy{color:var(--green);background:#16c7842e}.setup{color:#60a5fa;background:#3b82f62e}.sell{color:var(--red);background:#ea39432e}.sellsetup{color:var(--amber);background:#f5b7002e}
+    .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:11px;color:var(--muted)}.pill{background:var(--card2);border:1px solid var(--border);border-radius:6px;padding:3px 6px}.pos{color:var(--green)}.neg{color:var(--red)}
+    .empty{text-align:center;color:var(--muted);padding:36px 14px;font-size:13px;line-height:1.6}.empty b{color:var(--text)}
+    .modal{position:fixed;inset:0;z-index:5;display:none;align-items:flex-end;justify-content:center;background:#000b}.modal.open{display:flex}.sheet{width:100%;max-width:640px;max-height:92vh;overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:16px 16px 0 0;padding:14px 12px calc(18px + env(safe-area-inset-bottom))}
+    .chart{padding:8px;margin-top:8px}.chart-label{display:flex;justify-content:space-between;color:var(--muted);font-size:10px;margin-bottom:4px}canvas{width:100%;display:block}
+    .primary{background:var(--blue);border-color:var(--blue)}.error{color:#fecaca}.sheet p{font-size:12px;color:var(--muted);line-height:1.5}.actions{display:flex;gap:8px;margin-top:10px}.actions button{flex:1}
+  </style>
+</head>
+<body>
+  <header>
+    <div><h1>RenkoPulse</h1><div class="sub" id="status">Loading scan…</div></div>
+    <div class="row"><button id="settings">⚙ Settings</button><button id="refresh">↻ Refresh</button></div>
+  </header>
+  <section class="stats" aria-label="Scan totals">
+    <div class="stat"><b id="total">–</b><span>Listed</span></div>
+    <div class="stat"><b id="strongBuy" class="pos">–</b><span>Strong Buy</span></div>
+    <div class="stat"><b id="buySetup" style="color:#60a5fa">–</b><span>Buy Setup</span></div>
+    <div class="stat"><b id="strongSell" class="neg">–</b><span>Strong Sell</span></div>
+  </section>
+  <section class="controls">
+    <input id="search" type="search" placeholder="Search symbol or ISIN…" autocomplete="off">
+    <div class="chips" id="signalFilters">
+      <button class="chip active" data-signal="ALL">All Calls</button><button class="chip" data-signal="STRONG BUY">Strong Buy</button><button class="chip" data-signal="BUY SETUP">Buy Setup</button><button class="chip" data-signal="STRONG SELL">Strong Sell</button><button class="chip" data-signal="SELL SETUP">Sell Setup</button>
+    </div>
+    <div class="chips" id="otherFilters">
+      <button class="chip active" data-exchange="ALL">NSE + BSE</button><button class="chip" data-exchange="NSE">NSE Only</button><button class="chip" data-exchange="BSE">BSE Only</button><button class="chip active" data-turnover="0">Any Turnover</button><button class="chip" data-turnover="0.5">≥ ₹0.5 Cr</button><button class="chip" data-turnover="5">≥ ₹5 Cr</button>
+    </div>
+  </section>
+  <main class="list" id="signals" aria-live="polite"></main>
+
+  <div class="modal" id="chartModal"><section class="sheet">
+    <div class="row"><div><span class="sym" id="chartSymbol"></span><span class="exchange" id="chartExchange"></span><div class="sub" id="chartSummary"></div></div><button data-close="chartModal">Close</button></div>
+    <div class="chart"><div class="chart-label"><span>Log Renko Bricks (2%)</span><span id="chartPrice"></span></div><canvas id="renko" height="150"></canvas></div>
+    <div class="chart"><div class="chart-label"><span>WaveTrend</span><span id="wtValue"></span></div><canvas id="wt" height="95"></canvas></div>
+    <div class="chart"><div class="chart-label"><span>SMI</span><span id="smiValue"></span></div><canvas id="smi" height="95"></canvas></div>
+    <div class="chart"><div class="chart-label"><span>Squeeze Momentum</span><span id="sqzValue"></span></div><canvas id="sqz" height="95"></canvas></div>
+  </section></div>
+
+  <div class="modal" id="settingsModal"><section class="sheet">
+    <div class="row"><b>Market data feed</b><button data-close="settingsModal">Close</button></div>
+    <p>Enter the public URL for your scanner’s <code>signals.json</code>. The feed is cached on this phone for offline viewing.</p>
+    <input id="feedUrl" type="url" inputmode="url" placeholder="https://raw.githubusercontent.com/USER/REPO/main/docs/signals.json">
+    <div class="actions"><button class="primary" id="saveFeed">Save &amp; Reload</button><button id="clearFeed">Reset URL</button></div>
+  </section></div>
+  <script>
+    const DEFAULT_FEED = "__DEFAULT_SIGNALS_URL__";
+    const FEED_KEY = "renkopulse_feed_url";
+    const CACHE_KEY = "renkopulse_last_json";
+    const EMPTY_DATA = {
+      source: "No scan has been published yet",
+      stats: { total_scanned: 0, nse_count: 0, bse_only_count: 0, strong_buy: 0, buy_setup: 0, strong_sell: 0, sell_setup: 0 },
+      signals: []
+    };
+    const state = { data: null, signal: "ALL", exchange: "ALL", turnover: 0 };
+    const $ = id => document.getElementById(id);
+    const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    const feedUrl = () => localStorage.getItem(FEED_KEY) || (DEFAULT_FEED.startsWith("http") ? DEFAULT_FEED : "./signals.json");
+
+    function render() {
+      if (!state.data) return;
+      const d = state.data, stats = d.stats || {};
+      $("total").textContent = stats.total_scanned ?? "–";
+      $("strongBuy").textContent = stats.strong_buy ?? 0;
+      $("buySetup").textContent = stats.buy_setup ?? 0;
+      $("strongSell").textContent = stats.strong_sell ?? 0;
+      const updatedAt = d.generated_at ? `Updated ${d.generated_at}` : null;
+      const universeStatus = stats.universe_complete === false ? "Listing list partial" : null;
+      $("status").textContent = [
+        `Trade date: ${d.trade_date || "–"}`,
+        updatedAt,
+        d.source,
+        `NSE: ${stats.nse_count || 0}`,
+        `BSE-only: ${stats.bse_only_count || 0}`,
+        `With history: ${stats.history_count ?? stats.total_scanned ?? 0}`,
+        universeStatus
+      ].filter(Boolean).join(" • ");
+      const query = $("search").value.trim().toLowerCase();
+      const matches = (d.signals || []).filter(s =>
+        (state.signal === "ALL" || s.signal === state.signal) &&
+        (state.exchange === "ALL" || s.ex === state.exchange) &&
+        Number(s.turnover_cr || 0) >= state.turnover &&
+        (!query || String(s.sym || "").toLowerCase().includes(query) || String(s.isin || "").toLowerCase().includes(query))
+      );
+      if (!matches.length) {
+        $("signals").innerHTML = `<div class="empty"><b>${(d.signals || []).length ? "No stocks match these filters." : "No scan has been published yet."}</b><br>${(d.signals || []).length ? "Try another filter or search." : "Set your scanner feed URL in Settings, then refresh when a scan is available."}</div>`;
+        return;
+      }
+      $("signals").innerHTML = matches.map((s, i) => {
+        const badge = s.signal === "STRONG BUY" ? "buy" : s.signal === "BUY SETUP" ? "setup" : s.signal === "STRONG SELL" ? "sell" : "sellsetup";
+        const change = Number(s.chg_pct || 0);
+        const hit = (label, value) => `<span class="pill">${label}: ${value == null ? "–" : `${escapeHtml(value)}b ago`}</span>`;
+        return `<article class="card" data-index="${i}"><div class="row"><div><span class="sym">${escapeHtml(s.sym)}</span><span class="exchange">${escapeHtml(s.ex)}</span></div><span class="badge ${badge}">${escapeHtml(s.signal)} (${escapeHtml(s.score)}/3)</span></div>
+          <div class="row" style="margin-top:7px;font-size:13px"><span>₹${Number(s.close || 0).toFixed(2)} <span class="${change >= 0 ? "pos" : "neg"}">(${change >= 0 ? "+" : ""}${change}%)</span></span><span class="sub">TO ₹${Number(s.turnover_cr || 0)} Cr • ${Number(s.brick_dir) > 0 ? "▲ UP" : "▼ DN"}</span></div>
+          <div class="meta">${hit("WT", s.wt_hit)}${hit("SMI", s.smi_hit)}${hit("SQZ", s.sqz_hit)}${s.sqz_on ? '<span class="pill" style="color:var(--amber)">SQZ ON</span>' : ""}</div></article>`;
+      }).join("");
+      $("signals").querySelectorAll(".card").forEach((card, i) => card.addEventListener("click", () => showChart(matches[i])));
+    }
+
+    function validPayload(payload) {
+      if (!payload || typeof payload !== "object" || !Array.isArray(payload.signals)) throw new Error("The feed is not a valid RenkoPulse signals.json file.");
+      return payload;
+    }
+    async function loadData() {
+      $("status").textContent = "Fetching latest scan…";
+      $("refresh").disabled = true;
+      try {
+        const configuredUrl = feedUrl();
+        if (!configuredUrl.startsWith("http")) {
+          state.data = EMPTY_DATA;
+          render();
+          $("status").textContent = "No scan published • Set a feed URL in Settings";
+          return;
+        }
+        const url = new URL(configuredUrl);
+        url.searchParams.set("_", Date.now());
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) throw new Error(`Feed returned HTTP ${response.status}.`);
+        state.data = validPayload(await response.json());
+        localStorage.setItem(CACHE_KEY, JSON.stringify(state.data));
+        render();
+      } catch (error) {
+        const cached = localStorage.getItem(CACHE_KEY);
+        if (cached) {
+          try {
+            state.data = validPayload(JSON.parse(cached));
+            render();
+            $("status").textContent += " • Offline cache";
+          } catch (cacheError) {
+            $("status").textContent = cacheError.message;
+            $("signals").innerHTML = `<div class="empty error">${escapeHtml(cacheError.message)}</div>`;
+          }
+        } else {
+          $("status").textContent = error.message || "Could not load scan data.";
+          $("signals").innerHTML = `<div class="empty error">${escapeHtml(error.message || "Could not load scan data.")}<br>Check your feed URL and internet connection.</div>`;
+        }
+      } finally {
+        $("refresh").disabled = false;
+      }
+    }
+
+    function canvas(id, height) {
+      const el = $(id), dpr = window.devicePixelRatio || 1, width = Math.max(1, el.parentElement.clientWidth - 16);
+      el.width = width * dpr; el.height = height * dpr; el.style.height = `${height}px`;
+      const ctx = el.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, width, height);
+      return {ctx, width, height};
+    }
+    function drawRenko(rows) {
+      const {ctx,width,height}=canvas("renko",150); if(!rows.length)return;
+      let min=Infinity,max=-Infinity; rows.forEach(r=>{min=Math.min(min,r[0],r[1]);max=Math.max(max,r[0],r[1]);});
+      const pad=(max-min)*.08||1; min-=pad;max+=pad; const y=v=>height-8-((v-min)/(max-min))*(height-16), bw=width/rows.length;
+      rows.forEach((r,i)=>{ctx.fillStyle=r[1]>=r[0]?"#16c784":"#ea3943";ctx.fillRect(i*bw+.5,Math.min(y(r[0]),y(r[1])),Math.max(1.5,bw-1),Math.max(2,Math.abs(y(r[1])-y(r[0]))));});
+    }
+    function drawLines(id,a,b,levels,c1,c2) {
+      const {ctx,width,height}=canvas(id,95), vals=[...a,...b,...levels].filter(Number.isFinite);
+      if(!vals.length)return; let min=Math.min(...vals),max=Math.max(...vals),pad=(max-min)*.1||1;min-=pad;max+=pad;
+      const y=v=>height-6-((v-min)/(max-min))*(height-12);
+      ctx.strokeStyle="#8fa1bc55";ctx.setLineDash([3,3]);levels.forEach(v=>{ctx.beginPath();ctx.moveTo(0,y(v));ctx.lineTo(width,y(v));ctx.stroke();});ctx.setLineDash([]);
+      for(const [arr,color] of [[a,c1],[b,c2]]){ctx.strokeStyle=color;ctx.lineWidth=1.6;ctx.beginPath();arr.forEach((v,i)=>{const x=i/Math.max(1,arr.length-1)*width;i?ctx.lineTo(x,y(v)):ctx.moveTo(x,y(v));});ctx.stroke();}
+    }
+    function drawHist(arr) {
+      const {ctx,width,height}=canvas("sqz",95); if(!arr.length)return;
+      const max=Math.max(...arr.map(Math.abs),.0001),zero=height/2,bw=width/arr.length;
+      ctx.strokeStyle="#8fa1bc55";ctx.beginPath();ctx.moveTo(0,zero);ctx.lineTo(width,zero);ctx.stroke();
+      arr.forEach((v,i)=>{const prev=i?arr[i-1]:v;ctx.fillStyle=v>=0?(v>=prev?"#00e676":"#1b5e20"):(v<=prev?"#ff1744":"#8e24aa");const bh=Math.abs(v)/max*height*.44;ctx.fillRect(i*bw+.5,v>=0?zero-bh:zero,Math.max(1.5,bw-1),Math.max(1.5,bh));});
+    }
+    function showChart(s) {
+      $("chartSymbol").textContent=s.sym||"";$("chartExchange").textContent=s.ex||"";
+      $("chartSummary").textContent=`${s.signal} • ₹${s.close} • ${s.isin||""} • Last: ${s.last_date||"–"}`;
+      $("chartPrice").textContent=`₹${s.close}`;$("wtValue").textContent=`${s.wt1} / ${s.wt2}`;
+      $("smiValue").textContent=`${s.smi} / ${s.smis}`;$("sqzValue").textContent=String(s.mom);
+      $("chartModal").classList.add("open");
+      requestAnimationFrame(()=>{const rows=Array.isArray(s.chart)?s.chart:[];drawRenko(rows);if(rows.length){drawLines("wt",rows.map(r=>r[2]),rows.map(r=>r[3]),[-60,0,60],"#22d3ee","#f59e0b");drawLines("smi",rows.map(r=>r[4]),rows.map(r=>r[5]),[-40,0,40],"#38bdf8","#fb7185");drawHist(rows.map(r=>r[6]));}});
+    }
+    function setActive(container, selector, chosen) { document.querySelectorAll(`${container} ${selector}`).forEach(el=>el.classList.toggle("active",el===chosen)); }
+    document.querySelectorAll("#signalFilters [data-signal]").forEach(el=>el.addEventListener("click",()=>{setActive("#signalFilters","[data-signal]",el);state.signal=el.dataset.signal;render();}));
+    document.querySelectorAll("#otherFilters [data-exchange]").forEach(el=>el.addEventListener("click",()=>{document.querySelectorAll("#otherFilters [data-exchange]").forEach(x=>x.classList.toggle("active",x===el));state.exchange=el.dataset.exchange;render();}));
+    document.querySelectorAll("#otherFilters [data-turnover]").forEach(el=>el.addEventListener("click",()=>{document.querySelectorAll("#otherFilters [data-turnover]").forEach(x=>x.classList.toggle("active",x===el));state.turnover=Number(el.dataset.turnover);render();}));
+    $("search").addEventListener("input",render);$("refresh").addEventListener("click",loadData);
+    $("settings").addEventListener("click",()=>{$("feedUrl").value=localStorage.getItem(FEED_KEY)||"";$("settingsModal").classList.add("open");});
+    document.querySelectorAll("[data-close]").forEach(el=>el.addEventListener("click",()=>$(el.dataset.close).classList.remove("open")));
+    $("saveFeed").addEventListener("click",()=>{const value=$("feedUrl").value.trim();if(value){try{const url=new URL(value);if(url.protocol!=="https:"&&url.protocol!=="http:")throw new Error();localStorage.setItem(FEED_KEY,url.href);}catch{$("status").textContent="Enter a valid HTTP or HTTPS feed URL.";return;}}else localStorage.removeItem(FEED_KEY);$("settingsModal").classList.remove("open");loadData();});
+    $("clearFeed").addEventListener("click",()=>{$("feedUrl").value="";localStorage.removeItem(FEED_KEY);});
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadData();});
+    window.addEventListener("online",loadData);
+    window.setInterval(()=>{if(!document.hidden)loadData();},30*60*1000);
+    loadData();
+  </script>
+</body>
+</html>
