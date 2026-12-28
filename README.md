@@ -10,6 +10,8 @@ The `Daily NSE+BSE RenkoPulse scan` GitHub Action supports manual bootstrap and 
 
 The scanner evaluates equities represented in recent NSE/BSE bhavcopy history. It keeps NSE as the primary listing for dual-listed ISINs and includes BSE-only equities. A signal requires at least 40 daily closes and 45 Renko bricks; shorter histories are counted as skipped, and stocks without a qualifying setup are not shown as calls.
 
+When a stock qualifies as a two-of-three **BUY SETUP** and its latest daily close is above the four-stage Laguerre moving average (gamma 0.75), it is labeled **SUPER STRENGTH BUY SETUP**. This is a separate buy-setup category and is calculated from daily closes.
+
 ## Build the Android APK
 
 For the standard Capacitor build, install Node.js 20+, Java 21, and Android SDK platform 37/build tools. Then run:

@@ -386,6 +386,27 @@ def rolling_linreg_endpoint(arr: np.ndarray, length: int) -> np.ndarray:
     return out
 
 
+def laguerre_moving_average(prices: np.ndarray, gamma: float = 0.75) -> np.ndarray:
+    """Return the four-stage Laguerre filter average for each price."""
+    values = np.asarray(prices, dtype=np.float64)
+    if not 0.0 <= gamma < 1.0:
+        raise ValueError("Laguerre gamma must be in the range [0, 1).")
+    if values.size == 0:
+        return np.array([], dtype=np.float64)
+
+    l0 = l1 = l2 = l3 = float(values[0])
+    out = np.empty(values.size, dtype=np.float64)
+    out[0] = (l0 + 2.0 * l1 + 2.0 * l2 + l3) / 6.0
+    for i, price in enumerate(values[1:], start=1):
+        prev_l0, prev_l1, prev_l2 = l0, l1, l2
+        l0 = (1.0 - gamma) * price + gamma * l0
+        l1 = -gamma * l0 + prev_l0 + gamma * l1
+        l2 = -gamma * l1 + prev_l1 + gamma * l2
+        l3 = -gamma * l2 + prev_l2 + gamma * l3
+        out[i] = (l0 + 2.0 * l1 + 2.0 * l2 + l3) / 6.0
+    return out
+
+
 def compute_indicators(bricks, wt_n1=10, wt_n2=21, wt_sig=4, smi_k=7, smi_d=7,
                        smi_s=7, sqz_len=20, bb_mult=2.0, kc_mult=1.5):
     o = np.array([b[0] for b in bricks], dtype=np.float64)
@@ -523,7 +544,8 @@ def scan_universe(
             and bse_universe is not None and not bse_universe.empty
         ),
         "universe_errors": errors,
-        "strong_buy": 0, "buy_setup": 0, "strong_sell": 0, "sell_setup": 0,
+        "strong_buy": 0, "buy_setup": 0, "super_strength_buy_setup": 0,
+        "strong_sell": 0, "sell_setup": 0,
         "skipped_short": len(selected_keys - set(groups)),
     }
     trade_date = str(history_df["date"].max())
@@ -561,6 +583,7 @@ def scan_universe(
             smi_s is not None and smi[-1] < smis[-1],
             sqz_s is not None and mom[-1] < 0,
         ])
+        lma = laguerre_moving_average(closes, gamma=0.75)[-1]
 
         if bull_score == 3:
             label = "STRONG BUY"
@@ -569,8 +592,12 @@ def scan_universe(
             label = "STRONG SELL"
             stats["strong_sell"] += 1
         elif bull_score == 2 and bull_score > bear_score:
-            label = "BUY SETUP"
-            stats["buy_setup"] += 1
+            if float(closes[-1]) > lma:
+                label = "SUPER STRENGTH BUY SETUP"
+                stats["super_strength_buy_setup"] += 1
+            else:
+                label = "BUY SETUP"
+                stats["buy_setup"] += 1
         elif bear_score == 2 and bear_score > bull_score:
             label = "SELL SETUP"
             stats["sell_setup"] += 1
@@ -595,6 +622,7 @@ def scan_universe(
         signals.append({
             "sym": str(grp["sym"].iloc[-1]), "ex": str(ex), "id": str(sid),
             "isin": str(grp["isin"].iloc[-1]), "close": safe_num(last_close, 2),
+            "lma075": safe_num(lma, 2), "above_lma075": bool(last_close > lma),
             "chg_pct": safe_num(chg_pct, 2), "turnover_cr": safe_num(turnover_cr, 2),
             "signal": label, "score": int(bull_score if is_bull else bear_score),
             "wt_hit": wt_b if is_bull else wt_s,
@@ -607,14 +635,17 @@ def scan_universe(
             "last_date": str(grp["date"].iloc[-1]), "chart": chart,
         })
 
-    rank = {"STRONG BUY": 0, "BUY SETUP": 1, "STRONG SELL": 2, "SELL SETUP": 3}
+    rank = {
+        "STRONG BUY": 0, "SUPER STRENGTH BUY SETUP": 1, "BUY SETUP": 2,
+        "STRONG SELL": 3, "SELL SETUP": 4,
+    }
     signals.sort(key=lambda s: (rank[s["signal"]], -s["turnover_cr"]))
     return {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "trade_date": trade_date, "source": source_label,
         "params": {
             "brick_pct": brick_pct, "wt": [10, 21, 4], "smi": [7, 7, 7],
-            "sqz": [20, 2.0, 1.5], "lookback": lookback,
+            "sqz": [20, 2.0, 1.5], "lookback": lookback, "laguerre_gamma": 0.75,
         },
         "stats": stats, "signals": signals,
     }
