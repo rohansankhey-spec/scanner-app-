@@ -61,6 +61,10 @@
     <p>Enter the public URL for your scanner’s <code>signals.json</code>. The feed is cached on this phone for offline viewing.</p>
     <input id="feedUrl" type="url" inputmode="url" placeholder="https://raw.githubusercontent.com/USER/REPO/main/docs/signals.json">
     <div class="actions"><button class="primary" id="saveFeed">Save &amp; Reload</button><button id="clearFeed">Reset URL</button></div>
+    <p>Or import a local <code>signals.json</code> exported by the scanner notebook.</p>
+    <input id="signalsFile" type="file" accept=".json,application/json" hidden>
+    <button id="loadLocal">Load local signals.json</button>
+    <div class="sub" id="importStatus" aria-live="polite"></div>
   </section></div>
   <script>
     const DEFAULT_FEED = "__DEFAULT_SIGNALS_URL__";
@@ -102,7 +106,7 @@
         (!query || String(s.sym || "").toLowerCase().includes(query) || String(s.isin || "").toLowerCase().includes(query))
       );
       if (!matches.length) {
-        $("signals").innerHTML = `<div class="empty"><b>${(d.signals || []).length ? "No stocks match these filters." : "No scan has been published yet."}</b><br>${(d.signals || []).length ? "Try another filter or search." : "Set your scanner feed URL in Settings, then refresh when a scan is available."}</div>`;
+        $("signals").innerHTML = `<div class="empty"><b>${(d.signals || []).length ? "No stocks match these filters." : "No scan has been published yet."}</b><br>${(d.signals || []).length ? "Try another filter or search." : "Connect a scanner feed or import signals.json in Settings."}</div>`;
         return;
       }
       $("signals").innerHTML = matches.map((s, i) => {
@@ -126,9 +130,12 @@
       try {
         const configuredUrl = feedUrl();
         if (!configuredUrl.startsWith("http")) {
-          state.data = EMPTY_DATA;
+          const cached = localStorage.getItem(CACHE_KEY);
+          state.data = cached ? validPayload(JSON.parse(cached)) : EMPTY_DATA;
           render();
-          $("status").textContent = "No scan published • Set a feed URL in Settings";
+          $("status").textContent = cached
+            ? `Showing saved scan • Trade date: ${state.data.trade_date || "–"}`
+            : "No scan published • Set a feed URL in Settings";
           return;
         }
         const url = new URL(configuredUrl);
@@ -200,6 +207,23 @@
     document.querySelectorAll("[data-close]").forEach(el=>el.addEventListener("click",()=>$(el.dataset.close).classList.remove("open")));
     $("saveFeed").addEventListener("click",()=>{const value=$("feedUrl").value.trim();if(value){try{const url=new URL(value);if(url.protocol!=="https:"&&url.protocol!=="http:")throw new Error();localStorage.setItem(FEED_KEY,url.href);}catch{$("status").textContent="Enter a valid HTTP or HTTPS feed URL.";return;}}else localStorage.removeItem(FEED_KEY);$("settingsModal").classList.remove("open");loadData();});
     $("clearFeed").addEventListener("click",()=>{$("feedUrl").value="";localStorage.removeItem(FEED_KEY);});
+    $("loadLocal").addEventListener("click",()=>$("signalsFile").click());
+    $("signalsFile").addEventListener("change",async event=>{
+      const file=event.target.files?.[0];
+      if(!file)return;
+      try{
+        if(file.size>10*1024*1024)throw new Error("The signals file is larger than 10 MB.");
+        const imported=validPayload(JSON.parse(await file.text()));
+        localStorage.setItem(CACHE_KEY,JSON.stringify(imported));
+        state.data=imported;
+        render();
+        $("importStatus").textContent=`Loaded ${file.name} • Trade date: ${imported.trade_date||"–"}`;
+      }catch(error){
+        $("importStatus").textContent=`Import failed: ${error.message||"Invalid signals file."}`;
+      }finally{
+        event.target.value="";
+      }
+    });
     document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadData();});
     window.addEventListener("online",loadData);
     window.setInterval(()=>{if(!document.hidden)loadData();},30*60*1000);

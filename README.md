@@ -41,3 +41,5 @@ https://raw.githubusercontent.com/USER/REPO/main/docs/signals.json
 ```
 
 The feed must contain a `signals` array and may include `stats`, `trade_date`, and `source` fields. The app caches the last valid response for offline viewing. No market values are fabricated; the bundled `www/signals.json` is an empty initial state.
+
+If you use the scanner notebook instead of a hosted feed, download its `signals.json` on your phone, then open **Settings → Load local signals.json** and select the downloaded file. The imported scan is saved on the phone and remains available offline.
