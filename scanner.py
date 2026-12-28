@@ -229,16 +229,17 @@ def parse_screener_metadata(page: str) -> dict:
         re.IGNORECASE,
     )
     sector = None
-    for match in re.finditer(
-        r'<a\b[^>]*href=["\'][^"\']*/screens/(?:industry|sector)/[^"\']*["\'][^>]*>(.*?)</a>',
-        page,
-        re.IGNORECASE | re.DOTALL,
-    ):
-        candidate = re.sub(r"<[^>]+>", " ", match.group(1))
+    for anchor in re.findall(r"<a\b[^>]*>.*?</a>", page, re.IGNORECASE | re.DOTALL):
+        href = re.search(r"""href=["']([^"']+)["']""", anchor, re.IGNORECASE)
+        title = re.search(r"""title=["']([^"']+)["']""", anchor, re.IGNORECASE)
+        if not href or "/market/" not in href.group(1) or not title:
+            continue
+        if title.group(1) not in {"Sector", "Broad Sector", "Broad Industry", "Industry"}:
+            continue
+        candidate = re.sub(r"<[^>]+>", " ", anchor)
         candidate = re.sub(r"\s+", " ", html.unescape(candidate)).strip()
         if candidate:
             sector = candidate
-            break
     return {
         "market_cap_cr": float(cap.group(1).replace(",", "")) if cap else None,
         "sector": sector,
@@ -268,7 +269,7 @@ def enrich_signal_metadata(signals: list[dict], bse_universe: pd.DataFrame | Non
             nse_session.get("https://www.nseindia.com/", timeout=15).raise_for_status()
             nse_ready = True
         except requests.RequestException as error:
-            metadata_errors += len(nse_signals)
+            metadata_errors += 1
             print(f"[metadata] NSE session unavailable: {error}")
 
     def number(value):
@@ -331,7 +332,7 @@ def enrich_signal_metadata(signals: list[dict], bse_universe: pd.DataFrame | Non
                         signal["close"] * shares / 10_000_000, 2
                     )
                 elif market_cap is not None:
-                    signal["market_cap_cr"] = round(market_cap, 2)
+                    signal["market_cap_cr"] = round(market_cap / 10_000_000, 2)
 
     missing = [
         signal for signal in signals
@@ -343,7 +344,8 @@ def enrich_signal_metadata(signals: list[dict], bse_universe: pd.DataFrame | Non
         "Accept": "text/html,application/xhtml+xml",
         "Referer": "https://www.screener.in/",
     })
-    screener_failures = 0
+    screener_blocked = 0
+    stop_screener = False
     for signal in missing:
         keys = [signal["sym"]]
         if signal["ex"] == "BSE" and str(signal["id"]) != signal["sym"]:
@@ -360,18 +362,27 @@ def enrich_signal_metadata(signals: list[dict], bse_universe: pd.DataFrame | Non
                     signal["market_cap_cr"] = parsed["market_cap_cr"]
                 if not signal["sector"]:
                     signal["sector"] = parsed["sector"]
-                screener_failures = 0
+                screener_blocked = 0
                 if signal["market_cap_cr"] is not None and signal["sector"]:
+                    break
+            except requests.HTTPError as error:
+                metadata_errors += 1
+                status = error.response.status_code if error.response is not None else None
+                print(f"[metadata] Screener.in lookup unavailable for {key}: {error}")
+                if status in {403, 429}:
+                    screener_blocked += 1
+                else:
+                    screener_blocked = 0
+                if screener_blocked >= 3:
+                    print("[metadata] Stopping Screener.in lookups after repeated rate limits.")
+                    stop_screener = True
                     break
             except (requests.RequestException, ValueError) as error:
                 metadata_errors += 1
-                screener_failures += 1
+                screener_blocked = 0
                 print(f"[metadata] Screener.in lookup unavailable for {key}: {error}")
-                if screener_failures >= 5:
-                    print("[metadata] Stopping Screener.in lookups after consecutive failures.")
-                    break
-            time.sleep(0.2)
-        if screener_failures >= 5:
+            time.sleep(1.0)
+        if stop_screener:
             break
 
     return {

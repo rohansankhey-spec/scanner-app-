@@ -10,7 +10,7 @@ class ScreenerMetadataTests(unittest.TestCase):
     def test_parses_market_cap_and_sector_link(self):
         page = """
             <div>Market Cap <span>₹ 12,345.67 Cr.</span></div>
-            <a href="/screens/industry/industrial-products/">Industrial Products</a>
+            <a href="/market/industry/industrial-products/" title="Industry">Industrial Products</a>
         """
 
         self.assertEqual(scanner.parse_screener_metadata(page), {
@@ -24,7 +24,7 @@ class ScreenerMetadataTests(unittest.TestCase):
         response = Mock()
         response.text = """
             <div>Market Cap <span>₹ 250 Cr.</span></div>
-            <a href="/screens/industry/industrials/">Industrials</a>
+            <a href="/market/industry/industrials/" title="Industry">Industrials</a>
         """
         screener_session.get.return_value = response
         session_factory.return_value = screener_session
